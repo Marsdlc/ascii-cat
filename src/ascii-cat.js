@@ -1,25 +1,25 @@
-// ascii-pond: creatures drawn as glyph tiles, swimming behind a page.
+// ascii-cat: cats drawn as glyph tiles, wandering behind a page.
 //
-//   <ascii-pond fixed></ascii-pond>                       markup, with attributes as options
+//   <ascii-cat fixed></ascii-cat>                         markup, with attributes as options
 //   mount(element | canvas, { species, theme, ... })     or from script; see README "Options"
 //
-// The engine owns the water (ripples, wake, food), drawing, themes and input. Everything about a
-// kind of creature lives in its species module (koi.js is one): see `species` below.
+// The engine owns the floor (paw prints, dust, treats, the laser dot), drawing, themes and input.
+// Everything about a kind of creature lives in its species module (cat.js is one): see `species`.
 import { TAU, clamp, rand, smoothstep, packRgb, lineGlyph, compact } from "./util.js";
-import { koi } from "./koi.js";
+import { cat } from "./cat.js";
 
 /**
  * Species available by name. A species is an object with:
  *   name, colors: { dark, light }                     extra palette keys it draws with
- *   seed(pond)  grow?(pond)                           add creatures to pond.creatures; grow runs once
+ *   seed(world)  grow?(world)                         add creatures to world.creatures; grow runs once
  *                                                     a resize has settled, to suit the new size
- *   step(pond, creature, dt)                          move one creature one sim step
+ *   step(world, creature, dt)                         move one creature one sim step
  *   draw(renderer, creature, time)                    write its cells into renderer.grid
- *   wake?(renderer, creature)  splash?(pond, pellet)  floating?(pond, pellet)
- * Each creature needs `species` and a `depth` (0 deep … 1 surface; draw order); setting `gone`
- * on one removes it after the step.
+ *   landed?(world, treat)  lying?(world, treat)       a treat just hit the floor / is still lying there
+ * Each creature needs `species` and a `depth` (draw order: lower first); setting `gone` on one
+ * removes it after the step.
  */
-export const SPECIES = { koi };
+export const SPECIES = { cat };
 
 // ─── palette ────────────────────────────────────────────────────────────────
 // The page background and the tile background (bg) differ on purpose: tiles are
@@ -31,46 +31,47 @@ export const DARK = {
   /** Page text colour, for hosts that recolour their copy during the theme wipe. */
   fg: [255, 247, 240],
   bg: [26, 25, 33],
-  water: [255, 247, 240],
+  /** Paw prints and dust puffs. */
+  dust: [255, 247, 240],
   shadow: [0, 0, 0],
   shadowAlpha: 0.55,
-  pellet: [236, 170, 92],
-  alpha: 0.8,
-  depthFloor: 0.4,
+  treat: [226, 178, 112],
+  laser: [255, 64, 72],
+  alpha: 0.85,
   /** Skin colour carried by a tile, from shadow (0) to lit (1); the rest is page background. */
-  tile: [0.68, 0.98],
+  tile: [0.62, 0.96],
   /** Glyph brightness relative to the tile under it. */
-  ink: 0.42,
+  ink: 0.5,
 };
 
-// Paper page: tiles are pale washes of the skin colour with dark glyphs etched on top.
+// Paper page: tiles are pale washes of the fur colour with dark glyphs etched on top.
 export const LIGHT = {
   page: [245, 244, 241],
   fg: [38, 37, 35],
   bg: [245, 244, 241],
-  water: [38, 37, 35],
+  dust: [38, 37, 35],
   shadow: [60, 58, 56],
   shadowAlpha: 0.2,
-  pellet: [176, 108, 40],
-  alpha: 0.9,
-  depthFloor: 0.55,
-  tile: [0.78, 0.55],
-  ink: 0.45,
+  treat: [168, 104, 40],
+  laser: [226, 30, 44],
+  alpha: 0.92,
+  tile: [0.8, 0.55],
+  ink: 0.5,
 };
 
 // ─── constants ──────────────────────────────────────────────────────────────
 // The sim runs at 120 Hz: a 60 Hz display takes two steps a frame and a 120 Hz one takes a
 // single step, so creatures move every frame instead of snapping every other one.
 const STEP = 1 / 120, MAX_STEPS = 8;
-/** The wake was tuned as one deposit + blur per 60 Hz frame; it runs on sim time so refresh rate doesn't change it. */
-const WAKE_STEP = 1 / 60;
-const RIPPLE_SPEED = 52;
 /** Seconds the window must hold still before creatures are counted again: a drag may yet reverse. */
 const RESIZE_SETTLE = 1.5;
-const PELLET_LIFE = 14, PELLET_SINK = 9, PELLET_MAX = 24;
-const BITE_LIFE = 0.45;
-const THROW_RADIUS = 34;
-/** How visible a creature stays while it swims under page content. */
+/** Treats lie about this long, fading out over the last few seconds, if nobody wants them. */
+const TREAT_LIFE = 45, TREAT_FADE = 5, TREAT_MAX = 16;
+const THROW_RADIUS = 30;
+const CRUMB_LIFE = 0.5;
+const PRINT_LIFE = 3.5, PRINT_MAX = 400;
+const PUFF_SPEED = 34;
+/** How visible a creature stays while it walks under page content. */
 const DIM_UNDER_CONTENT = 0.15;
 /** Content boxes closer than this merge, so creatures aren't squeezed into the slot between them. */
 const MERGE_GAP_PX = 160;
@@ -79,20 +80,23 @@ const MEASURE_EVERY_FRAMES = 30;
 /** A merge may not grow the block far beyond its parts — see the guard in mergeNearby. */
 const MAX_MERGE_GROWTH = 1.6;
 
-const rippleLife = (r) => 2.2 + r.strength * 1.6;
+const puffLife = (p) => 0.45 + p.strength * 0.6;
 
-// ─── pond: the simulation ───────────────────────────────────────────────────
-export class Pond {
+// ─── world: the simulation ──────────────────────────────────────────────────
+export class World {
   constructor(species) {
     this.species = species;
     this.creatures = [];
-    this.pellets = [];
-    this.ripples = [];
-    this.bites = [];
+    this.treats = [];
+    this.prints = [];
+    this.puffs = [];
+    this.crumbs = [];
     this.width = 0;
     this.height = 0;
     this.time = 0;
-    this.pointer = { x: 0, y: 0, active: false };
+    /** The pointer; with `laser` on, it is a laser dot the cats hunt. */
+    this.pointer = { x: 0, y: 0, active: false, lastX: 0, lastY: 0, vx: 0, vy: 0, speed: 0, movedAt: -1e9 };
+    this.laser = true;
     /** Page content creatures steer around, in canvas space. */
     this.avoid = [];
     this.nextId = 1;
@@ -107,52 +111,67 @@ export class Pond {
     else this.settleAt = this.time + RESIZE_SETTLE;
   }
 
-  /** A loose handful thrown at (x, y): each pellet lands a beat apart, then drifts and sinks. */
+  /** A few treats tossed at (x, y): each lands a beat apart, skids a little, then lies there. */
   feed(x, y) {
-    this.ripples.push({ x, y, born: this.time, strength: 0.35 });
-    const count = Math.min(5 + Math.floor(Math.random() * 3), PELLET_MAX - this.pellets.length);
+    const count = Math.min(3 + Math.floor(Math.random() * 2), TREAT_MAX - this.treats.length);
     for (let k = 0; k < count; k++) {
       const a = rand(0, TAU), r = Math.sqrt(Math.random()) * THROW_RADIUS;
-      const drift = rand(2, 6);
-      this.pellets.push({
+      const skid = rand(8, 26);
+      this.treats.push({
         x: x + Math.cos(a) * r * 1.3, y: y + Math.sin(a) * r,
-        born: this.time, landAt: rand(0.15, 0.45), landed: false,
-        vx: Math.cos(a) * drift, vy: Math.sin(a) * drift,
+        born: this.time, landAt: rand(0.12, 0.4), landed: false,
+        vx: Math.cos(a) * skid, vy: Math.sin(a) * skid,
+        /** Which way the little fish points: drawn ><> or <><. */
+        facing: Math.random() < 0.5 ? 1 : -1,
       });
     }
   }
 
   step(dt) {
     this.time += dt;
-    if (this.settleAt && this.time >= this.settleAt) {
+    const t = this.time;
+    if (this.settleAt && t >= this.settleAt) {
       this.settleAt = 0;
       for (const s of this.species) s.grow?.(this);
     }
+
+    // How fast the pointer moves, smoothed: the cats care whether the dot is darting or still.
+    const p = this.pointer;
+    const k = Math.min(1, dt * 10);
+    p.vx += ((p.x - p.lastX) / dt - p.vx) * k;
+    p.vy += ((p.y - p.lastY) / dt - p.vy) * k;
+    p.lastX = p.x;
+    p.lastY = p.y;
+    p.speed = Math.hypot(p.vx, p.vy);
+    if (p.active && p.speed > 12) p.movedAt = t;
+
     for (const c of this.creatures) c.species.step(this, c, dt);
     compact(this.creatures, (c) => !c.gone);
 
-    const t = this.time;
-    compact(this.pellets, (p) => t - p.born < PELLET_LIFE);
-    for (const p of this.pellets) {
-      if (!p.landed) {
-        if (t - p.born < p.landAt) continue;
-        p.landed = true;
-        this.ripples.push({ x: p.x, y: p.y, born: t, strength: 0.1 });
-        for (const s of this.species) s.splash?.(this, p);
+    compact(this.treats, (f) => t - f.born < TREAT_LIFE);
+    for (const f of this.treats) {
+      if (!f.landed) {
+        if (t - f.born < f.landAt) continue;
+        f.landed = true;
+        this.puffs.push({ x: f.x, y: f.y, born: t, strength: 0.15 });
+        for (const s of this.species) s.landed?.(this, f);
         continue;
       }
-      for (const s of this.species) s.floating?.(this, p);
-      const damp = Math.exp(-dt * 0.2);
-      p.vx *= damp; p.vy *= damp;
-      p.x += p.vx * dt; p.y += p.vy * dt;
+      for (const s of this.species) s.lying?.(this, f);
+      const damp = Math.exp(-dt * 5);
+      f.vx *= damp; f.vy *= damp;
+      f.x = clamp(f.x + f.vx * dt, 0, this.width);
+      f.y = clamp(f.y + f.vy * dt, 0, this.height);
     }
-    compact(this.ripples, (r) => t - r.born < rippleLife(r));
-    compact(this.bites, (b) => t - b.born < BITE_LIFE);
+    compact(this.puffs, (q) => t - q.born < puffLife(q));
+    compact(this.crumbs, (b) => t - b.born < CRUMB_LIFE);
+    compact(this.prints, (q) => t - q.born < PRINT_LIFE);
+    if (this.prints.length > PRINT_MAX) this.prints.splice(0, this.prints.length - PRINT_MAX);
   }
 }
 
-// ─── renderer: the pond as a grid of glyph tiles ────────────────────────────
-export class PondRenderer {
+// ─── renderer: the floor as a grid of glyph tiles ───────────────────────────
+export class WorldRenderer {
   /** `themes`: { dark, light } palettes, each already merged with every species' colours. */
   constructor(canvas, themes) {
     this.canvas = canvas;
@@ -172,8 +191,6 @@ export class PondRenderer {
     this.order = [];
     this.cellDim = null;
     this.grid = null;
-    this.energy = null;
-    this.energyTmp = null;
     this.themes = themes;
     /** The palette being drawn with; swapped by setTheme, and per layer during a reveal. */
     this.palette = themes.dark;
@@ -201,10 +218,8 @@ export class PondRenderer {
       tileAlpha: new Float32Array(n),
       shadow: new Uint8Array(n),
     };
-    this.energy = new Float32Array(n);
-    this.energyTmp = new Float32Array(n);
-    this.rippleAlpha = new Float32Array(n);
-    this.rippleGlyph = new Uint8Array(n);
+    this.puffAlpha = new Float32Array(n);
+    this.puffGlyph = new Uint8Array(n);
     this.cellDim = new Float32Array(n).fill(1);
   }
 
@@ -214,17 +229,17 @@ export class PondRenderer {
     else this.palette = next;
   }
 
-  render(pond) {
+  render(world) {
     if (!this.grid || this.cols === 0) return;
     if (!this.reveal) {
-      this.paint(pond, this.visibleCtx, this.palette, null, this.dpr);
+      this.paint(world, this.visibleCtx, this.palette, null, this.dpr);
       return;
     }
-    this.paintReveal(pond);
+    this.paintReveal(world);
   }
 
   /** One frame drawn with one palette. `page` fills the page colour first (theme reveal only). */
-  paint(pond, ctx, palette, page, scale) {
+  paint(world, ctx, palette, page, scale) {
     this.palette = palette;
     this.ctx = ctx;
     const { grid } = this;
@@ -236,12 +251,12 @@ export class PondRenderer {
     grid.alpha.fill(0);
     grid.color.fill(0);
 
-    // Deeper creatures first, so the ones near the surface glide over them.
+    // Lower creatures first, so one leaping or walking past is drawn over one lying down.
     const order = this.order;
     order.length = 0;
-    for (const c of pond.creatures) order.push(c);
+    for (const c of world.creatures) order.push(c);
     order.sort((a, b) => a.depth - b.depth);
-    for (const c of order) c.species.draw(this, c, pond.time);
+    for (const c of order) c.species.draw(this, c, world.time);
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, w, h);
@@ -255,20 +270,21 @@ export class PondRenderer {
     ctx.textBaseline = "middle";
 
     this.drawShadows();
-    this.drawWake();
-    this.drawRipples(pond);
-    this.drawPellets(pond);
+    this.drawPrints(world);
+    this.drawPuffs(world);
+    this.drawTreats(world);
     this.drawCells();
-    this.drawBites(pond);
+    this.drawCrumbs(world);
+    this.drawLaser(world);
     ctx.globalAlpha = 1;
   }
 
   /**
    * The theme switch: draw the frame twice, once per palette, and wipe from the old one to
-   * the new one with a soft-edged circle. Both layers are live, so everything keeps swimming —
+   * the new one with a soft-edged circle. Both layers are live, so everything keeps moving —
    * a view transition would freeze them, because it animates a static snapshot of the page.
    */
-  paintReveal(pond) {
+  paintReveal(world) {
     const rv = this.reveal;
     const began = performance.now();
     const t = clamp((began - rv.start) / rv.duration, 0, 1);
@@ -277,8 +293,8 @@ export class PondRenderer {
 
     // Both palettes are painted into offscreen layers, composited there, then blitted once.
     const ls = this.layerScale;
-    this.paint(pond, rv.oldCtx, rv.from, rv.from.page, ls);
-    this.paint(pond, rv.newCtx, rv.to, rv.to.page, ls);
+    this.paint(world, rv.oldCtx, rv.from, rv.from.page, ls);
+    this.paint(world, rv.newCtx, rv.to, rv.to.page, ls);
 
     const view = this.visibleCtx, nctx = rv.newCtx;
     const w = this.canvas.width, h = this.canvas.height;
@@ -364,41 +380,10 @@ export class PondRenderer {
     }
   }
 
-  // ── water ─────────────────────────────────────────────────────────────────
   cellIndex(x, y) {
     const c = Math.floor(x / this.cellW), r = Math.floor(y / this.cellH);
     if (c < 0 || r < 0 || c >= this.cols || r >= this.rows) return -1;
     return r * this.cols + c;
-  }
-
-  /** Leave `amount` of energy in the water at (x, y); it spreads and fades (see diffuse). */
-  stir(x, y, amount) {
-    const i = this.cellIndex(x, y);
-    if (i >= 0) this.energy[i] = Math.min(1.5, this.energy[i] + amount);
-  }
-
-  /** Whatever swims, and the cursor, stirs the water. */
-  depositWake(pond) {
-    for (const c of pond.creatures) c.species.wake?.(this, c);
-    if (pond.pointer.active) this.stir(pond.pointer.x, pond.pointer.y, 0.12);
-  }
-
-  /** Blur and decay, so wakes spread like ripples and fade. */
-  diffuse(dt) {
-    const { cols, rows, energy, energyTmp: tmp } = this;
-    const decay = Math.exp(-dt * 1.1);
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const i = r * cols + c;
-        const l = c > 0 ? energy[i - 1] : energy[i];
-        const rt = c < cols - 1 ? energy[i + 1] : energy[i];
-        const u = r > 0 ? energy[i - cols] : energy[i];
-        const d = r < rows - 1 ? energy[i + cols] : energy[i];
-        tmp[i] = (energy[i] * 4 + l + rt + u + d) * 0.125 * decay;
-      }
-    }
-    this.energy = tmp;
-    this.energyTmp = energy;
   }
 
   // ── drawing ───────────────────────────────────────────────────────────────
@@ -426,77 +411,73 @@ export class PondRenderer {
     }
   }
 
-  drawWake() {
-    const { energy, grid } = this;
-    for (let i = 0; i < energy.length; i++) {
-      const e = energy[i];
-      if (e < 0.22 || grid.glyph[i] || grid.shadow[i]) continue;
-      this.glyphAt(i, e > 0.5 ? "-" : ".", this.palette.water,
-        Math.min(1, (e - 0.22) * 1.4) * 0.35 * this.cellDim[i]);
+  /** Paw prints: a faint dot where each paw came down, fading behind the cat. */
+  drawPrints(world) {
+    const { grid } = this;
+    for (const p of world.prints) {
+      const i = this.cellIndex(p.x, p.y);
+      if (i < 0 || grid.glyph[i] || grid.shadow[i]) continue;
+      const age = (world.time - p.born) / PRINT_LIFE;
+      this.glyphAt(i, ".", this.palette.dust, 0.3 * (1 - age) * (1 - age) * this.cellDim[i]);
     }
   }
 
   /**
-   * Expanding rings drawn as ASCII circles: each glyph follows the ring's tangent. Rings are
-   * collected per cell first, so where two cross the stronger one wins instead of both glyphs
-   * stacking into an X or a +.
+   * Small dust rings, where a treat lands or a cat comes down from a pounce: each glyph follows
+   * the ring's tangent, and where two cross the stronger one wins.
    */
-  drawRipples(pond) {
-    const { cellW: cw, cellH: ch, cols, rows, grid, rippleAlpha, rippleGlyph } = this;
-    rippleAlpha.fill(0);
-    for (const rp of pond.ripples) {
-      const age = pond.time - rp.born;
-      const fade = Math.pow(1 - age / rippleLife(rp), 1.5) * rp.strength;
-      for (let ring = 0; ring < 2; ring++) {
-        const radius = Math.max(0, age - ring * 0.45) * RIPPLE_SPEED * (0.7 + 0.5 * rp.strength);
-        if (radius < 2) continue;
-        const band = cw * 0.9;
-        const c0 = Math.max(0, Math.floor((rp.x - radius - cw) / cw));
-        const c1 = Math.min(cols - 1, Math.floor((rp.x + radius + cw) / cw));
-        const r0 = Math.max(0, Math.floor((rp.y - radius - ch) / ch));
-        const r1 = Math.min(rows - 1, Math.floor((rp.y + radius + ch) / ch));
-        const alpha = fade * (ring === 0 ? 0.55 : 0.3);
-        for (let r = r0; r <= r1; r++) {
-          for (let c = c0; c <= c1; c++) {
-            const i = r * cols + c;
-            if (grid.glyph[i]) continue;
-            const dx = c * cw + cw / 2 - rp.x, dy = r * ch + ch / 2 - rp.y;
-            const off = Math.abs(Math.hypot(dx, dy) - radius);
-            if (off > band) continue;
-            // Soft across the band, so the ring glides from cell to cell instead of popping.
-            const a = alpha * (1 - off / band);
-            if (a <= rippleAlpha[i]) continue;
-            rippleAlpha[i] = a;
-            rippleGlyph[i] = (ring === 1 ? "." : lineGlyph(-dy, dx)).charCodeAt(0);
-          }
+  drawPuffs(world) {
+    const { cellW: cw, cellH: ch, cols, rows, grid, puffAlpha, puffGlyph } = this;
+    puffAlpha.fill(0);
+    for (const q of world.puffs) {
+      const age = world.time - q.born, life = puffLife(q);
+      const radius = (4 + age * PUFF_SPEED) * (0.7 + 0.8 * q.strength);
+      const alpha = Math.pow(1 - age / life, 1.5) * Math.min(1, 0.35 + q.strength);
+      const band = cw * 0.8;
+      const c0 = Math.max(0, Math.floor((q.x - radius - cw) / cw));
+      const c1 = Math.min(cols - 1, Math.floor((q.x + radius + cw) / cw));
+      const r0 = Math.max(0, Math.floor((q.y - radius - ch) / ch));
+      const r1 = Math.min(rows - 1, Math.floor((q.y + radius + ch) / ch));
+      for (let r = r0; r <= r1; r++) {
+        for (let c = c0; c <= c1; c++) {
+          const i = r * cols + c;
+          if (grid.glyph[i]) continue;
+          const dx = c * cw + cw / 2 - q.x, dy = r * ch + ch / 2 - q.y;
+          const off = Math.abs(Math.hypot(dx, dy) - radius);
+          if (off > band) continue;
+          const a = alpha * (1 - off / band) * 0.5;
+          if (a <= puffAlpha[i]) continue;
+          puffAlpha[i] = a;
+          puffGlyph[i] = (q.strength > 0.3 ? lineGlyph(-dy, dx) : ".").charCodeAt(0);
         }
       }
     }
-    for (let i = 0; i < rippleAlpha.length; i++) {
-      if (rippleAlpha[i] > 0.004) this.glyphAt(i, String.fromCharCode(rippleGlyph[i]), this.palette.water, rippleAlpha[i] * this.cellDim[i]);
+    for (let i = 0; i < puffAlpha.length; i++) {
+      if (puffAlpha[i] > 0.004) this.glyphAt(i, String.fromCharCode(puffGlyph[i]), this.palette.dust, puffAlpha[i] * this.cellDim[i]);
     }
   }
 
-  /** Pellets fall in (' then .), land as o, bob while floating, then dim to . as they sink. */
-  drawPellets(pond) {
-    const { grid, cellH: ch } = this;
-    for (const p of pond.pellets) {
-      const age = pond.time - p.born;
-      if (!p.landed) {
-        const fall = age / p.landAt;
+  /** Treats fall in (' then .), land as a tiny fish ><> or <><, and fade out if nobody eats them. */
+  drawTreats(world) {
+    const { grid, cellW: cw, cellH: ch } = this;
+    const P = this.palette;
+    for (const f of world.treats) {
+      const age = world.time - f.born;
+      if (!f.landed) {
+        const fall = age / f.landAt;
         // Drawn a little above where it will land, closing in as it drops.
-        const i = this.cellIndex(p.x, p.y - (1 - fall) * ch * 1.5);
+        const i = this.cellIndex(f.x, f.y - (1 - fall) * ch * 1.5);
         if (i < 0 || grid.glyph[i]) continue;
-        this.glyphAt(i, fall < 0.5 ? "'" : ".", this.palette.pellet,
-          this.palette.alpha * (0.5 + 0.4 * fall) * this.cellDim[i]);
+        this.glyphAt(i, fall < 0.5 ? "'" : ".", P.treat, P.alpha * (0.5 + 0.4 * fall) * this.cellDim[i]);
         continue;
       }
-      const i = this.cellIndex(p.x, p.y);
-      if (i < 0 || grid.glyph[i]) continue;
-      const sink = smoothstep(PELLET_SINK, PELLET_LIFE, age);
-      const bob = 0.8 + 0.2 * Math.sin(age * 3 + p.x);
-      this.glyphAt(i, sink > 0.55 ? "." : "o", this.palette.pellet,
-        this.palette.alpha * bob * (1 - 0.85 * sink) * this.cellDim[i]);
+      const fade = 1 - smoothstep(TREAT_LIFE - TREAT_FADE, TREAT_LIFE, age);
+      const fish = f.facing > 0 ? "><>" : "<><";
+      for (let j = 0; j < 3; j++) {
+        const i = this.cellIndex(f.x + (j - 1) * cw, f.y);
+        if (i < 0 || grid.glyph[i]) continue;
+        this.glyphAt(i, fish[j], P.treat, P.alpha * fade * this.cellDim[i]);
+      }
     }
   }
 
@@ -518,15 +499,30 @@ export class PondRenderer {
     }
   }
 
-  /** A bite flashes * over the mouth, settling to + then a dot as the splash takes over. */
-  drawBites(pond) {
-    for (const b of pond.bites) {
+  /** A bite flashes * at the mouth, settling to + then a crumb. */
+  drawCrumbs(world) {
+    for (const b of world.crumbs) {
       const i = this.cellIndex(b.x, b.y);
       if (i < 0) continue;
-      const t = (pond.time - b.born) / BITE_LIFE;
+      const t = (world.time - b.born) / CRUMB_LIFE;
       const glyph = t < 0.35 ? "*" : t < 0.7 ? "+" : ".";
-      this.glyphAt(i, glyph, this.palette.pellet, Math.min(1, this.palette.alpha * 1.6) * (1 - t * t) * this.cellDim[i]);
+      this.glyphAt(i, glyph, this.palette.treat, Math.min(1, this.palette.alpha * 1.6) * (1 - t * t) * this.cellDim[i]);
     }
+  }
+
+  /** The laser dot under the pointer: a bright core with a faint glow round it. */
+  drawLaser(world) {
+    const p = world.pointer;
+    if (!world.laser || !p.active) return;
+    const i = this.cellIndex(p.x, p.y);
+    if (i < 0) return;
+    const { ctx, cellW: cw, cellH: ch, cols } = this;
+    const x = (i % cols) * cw, y = ((i / cols) | 0) * ch;
+    ctx.globalAlpha = 0.22;
+    ctx.fillStyle = this.style(packRgb(this.palette.laser));
+    ctx.fillRect(x - cw + 1, y + 1, cw * 3 - 1, ch - 1);
+    ctx.fillRect(x + 1, y - ch + 1, cw - 1, ch * 3 - 1);
+    this.glyphAt(i, "@", this.palette.laser, 0.95);
   }
 }
 // ─── content boxes ──────────────────────────────────────────────────────────
@@ -572,16 +568,18 @@ function textBoxes(selector) {
 
 // ─── mount ──────────────────────────────────────────────────────────────────
 const DEFAULTS = {
-  /** Names from SPECIES, `{ type: "koi", count: 4 }`, or species objects. */
-  species: ["koi"],
+  /** Names from SPECIES, `{ type: "cat", count: 3 }`, or species objects. */
+  species: ["cat"],
   /** "auto" follows the OS live; "dark" / "light" until setTheme() is called. */
   theme: "auto",
   /** Page content creatures steer around and fade under; null for none. */
-  avoid: "[data-pond-avoid]",
+  avoid: "[data-cat-avoid]",
   /** Clicks on these never feed. */
-  ignore: "a, button, input, textarea, select, label, [data-pond-ignore]",
-  /** Click the water to throw food. */
+  ignore: "a, button, input, textarea, select, label, [data-cat-ignore]",
+  /** Click the floor to toss treats. */
   feed: true,
+  /** The pointer is a laser dot the cats chase; off, they only glance at it. */
+  laser: true,
   /** Full-viewport background (default when mounted on <body>), else fill the element. */
   fixed: undefined,
   /** Simulation speed; reduced motion multiplies it by 0.2. */
@@ -590,21 +588,21 @@ const DEFAULTS = {
   palette: {},
   /** Called after every frame with the instance (e.g. to recolour text during a theme wipe). */
   onFrame: null,
-  /** A Pond from an earlier mount (instance.pond) to carry on with, instead of seeding a new one. */
-  pond: null,
+  /** A World from an earlier mount (instance.world) to carry on with, instead of seeding a new one. */
+  world: null,
 };
 
 function resolveSpecies(entry) {
   if (typeof entry === "object" && entry.step) return entry;
   const { type, ...config } = typeof entry === "string" ? { type: entry } : entry;
   const make = SPECIES[type];
-  if (!make) throw new Error(`ascii-pond: unknown species "${type}" (have: ${Object.keys(SPECIES).join(", ")})`);
+  if (!make) throw new Error(`ascii-cat: unknown species "${type}" (have: ${Object.keys(SPECIES).join(", ")})`);
   return make(config);
 }
 
 /**
- * Start a pond in `target`: a <canvas> to draw into, or any element to put one in.
- * Returns { pond, renderer, canvas, feed(x, y), setTheme(isLight, at?), measure(), destroy() }.
+ * Start a world in `target`: a <canvas> to draw into, or any element to put one in.
+ * Returns { world, renderer, canvas, feed(x, y), setTheme(isLight, at?), measure(), destroy() }.
  */
 export function mount(target, options = {}) {
   const o = { ...DEFAULTS, ...options };
@@ -627,11 +625,12 @@ export function mount(target, options = {}) {
     target.prepend(canvas);
   }
   canvas.setAttribute("aria-hidden", "true");
-  // In forced-colours mode the glyphs turn into unreadable blocks, and the pond is decoration.
+  // In forced-colours mode the glyphs turn into unreadable blocks, and the cats are decoration.
   if (matchMedia("(forced-colors: active)").matches) canvas.style.display = "none";
 
-  const pond = o.pond ?? new Pond(species);
-  const renderer = new PondRenderer(canvas, themes);
+  const world = o.world ?? new World(species);
+  world.laser = o.laser;
+  const renderer = new WorldRenderer(canvas, themes);
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const prefersLight = matchMedia("(prefers-color-scheme: light)");
   let themeMode = o.theme;
@@ -643,20 +642,20 @@ export function mount(target, options = {}) {
     const origin = canvas.getBoundingClientRect();
     const toCanvas = (b) => ({ left: b.left - origin.left, top: b.top - origin.top, right: b.right - origin.left, bottom: b.bottom - origin.top });
     // Creatures steer around whole blocks, but only fade under the text itself: a block's box
-    // spans the empty water beside its short lines too.
-    pond.avoid = o.avoid ? mergeNearby(
+    // spans the empty floor beside its short lines too.
+    world.avoid = o.avoid ? mergeNearby(
       [...document.querySelectorAll(o.avoid)]
         .map((el) => el.getBoundingClientRect())
         .filter((b) => b.width > 1 && b.height > 1)
         .map(toCanvas)
     ) : [];
-    // A box flush with the pond's edge (a nav bar) reaches on past it: a creature inside is then
-    // pushed back into the water, not out through the nearest edge, which is off-screen.
-    for (const b of pond.avoid) {
+    // A box flush with the edge (a nav bar) reaches on past it: a creature inside is then
+    // pushed back onto the floor, not out through the nearest edge, which is off-screen.
+    for (const b of world.avoid) {
       if (b.left <= 1) b.left = -1e4;
       if (b.top <= 1) b.top = -1e4;
-      if (b.right >= pond.width - 1) b.right = 1e4;
-      if (b.bottom >= pond.height - 1) b.bottom = 1e4;
+      if (b.right >= origin.width - 1) b.right = 1e4;
+      if (b.bottom >= origin.height - 1) b.bottom = 1e4;
     }
     renderer.setDimBoxes(textBoxes(o.avoid).map(toCanvas));
   }
@@ -665,8 +664,9 @@ export function mount(target, options = {}) {
     const rect = canvas.getBoundingClientRect();
     if (rect.width < 1 || rect.height < 1) return;
     renderer.resize(rect.width, rect.height, Math.min(window.devicePixelRatio || 1, 2));
-    pond.resize(rect.width, rect.height);
+    // Measured first, so the first cats aren't put down asleep under the copy.
     measure();
+    world.resize(rect.width, rect.height);
   }
 
   function toLocal(e) {
@@ -675,45 +675,45 @@ export function mount(target, options = {}) {
     return { x, y, inside: x >= 0 && y >= 0 && x <= rect.width && y <= rect.height };
   }
 
-  let lastTouchRipple = 0;
-  function onMove(e) {
+  // A mouse is a laser whenever it is over the floor; a finger only while it is down.
+  let touching = false;
+  function point(e, active) {
     const { x, y, inside } = toLocal(e);
-    // A finger has no hover, so it leaves ripples behind it instead.
-    if (e.pointerType === "touch" && inside && e.timeStamp - lastTouchRipple > 60) {
-      lastTouchRipple = e.timeStamp;
-      const i = renderer.cellIndex(x, y);
-      if (i >= 0 && renderer.cellDim[i] > 0.9) {
-        pond.ripples.push({ x, y, born: pond.time, strength: 0.18 });
-      }
-    }
-    const p = pond.pointer;
+    const p = world.pointer;
+    const now = inside && active;
+    // Coming back from elsewhere is a jump, not a dash across the floor.
+    if (now && !p.active) { p.lastX = x; p.lastY = y; p.vx = p.vy = 0; }
     p.x = x; p.y = y;
-    p.active = inside && e.pointerType !== "touch";
+    p.active = now;
   }
+  // Over a link or button the pointer is for the page, not the cats: the dot goes out.
+  const onMove = (e) => point(e, (e.pointerType !== "touch" || touching) && !e.target?.closest?.(o.ignore));
+  const onDown = (e) => { if (e.pointerType === "touch") { touching = true; point(e, true); } };
+  const onUp = (e) => { if (e.pointerType === "touch") { touching = false; world.pointer.active = false; } };
 
   function onClick(e) {
     if (!o.feed) return;
     if (e.composedPath().some((n) => n instanceof Element && n.matches(o.ignore))) return;
     if (window.getSelection()?.toString()) return;
-    // A click on the words themselves is a click on the copy; the empty water beside a line is still pond.
+    // A click on the words themselves is a click on the copy; the empty floor beside a line is still floor.
     const slop = 4;
     if (textBoxes(o.avoid).some((r) => e.clientX > r.left - slop && e.clientX < r.right + slop && e.clientY > r.top - slop && e.clientY < r.bottom + slop)) return;
     const { x, y, inside } = toLocal(e);
     if (!inside) return;
-    pond.feed(x, y);
+    world.feed(x, y);
   }
 
-  const calm = () => { pond.pointer.active = false; };
+  const calm = () => { world.pointer.active = false; touching = false; };
   const onOsTheme = () => { if (themeMode === "auto") renderer.setTheme(prefersLight.matches); };
 
-  let last = performance.now(), acc = 0, wakeAcc = 0, measured = 0, running = true, stale = false, inView = true;
-  // Copy moves under a fixed pond on scroll: re-measure on the next frame, not the next periodic one.
+  let last = performance.now(), acc = 0, measured = 0, running = true, stale = false, inView = true;
+  // Copy moves under a fixed canvas on scroll: re-measure on the next frame, not the next periodic one.
   const onScroll = () => { stale = true; };
-  // An embedded pond scrolled out of sight keeps swimming but isn't drawn or measured; back in view, it re-measures.
+  // An embedded one scrolled out of sight keeps living but isn't drawn or measured; back in view, it re-measures.
   const sight = new IntersectionObserver(([e]) => { inView = e.isIntersecting; stale ||= inView; });
   const instance = {
-    pond, renderer, canvas,
-    feed: (x, y) => pond.feed(x, y),
+    world, renderer, canvas,
+    feed: (x, y) => world.feed(x, y),
     measure,
     /** Switch theme; with `at` ({ x, y } in canvas pixels) as a circular wipe from there. */
     setTheme(isLight, at) {
@@ -726,6 +726,9 @@ export function mount(target, options = {}) {
       observer.disconnect();
       sight.disconnect();
       removeEventListener("pointermove", onMove);
+      removeEventListener("pointerdown", onDown);
+      removeEventListener("pointerup", onUp);
+      removeEventListener("pointercancel", onUp);
       removeEventListener("click", onClick);
       removeEventListener("blur", calm);
       removeEventListener("scroll", onScroll, { capture: true });
@@ -739,24 +742,23 @@ export function mount(target, options = {}) {
     if (!running) return;
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    // Reduced motion keeps the pond alive but at a fifth of the speed.
+    // Reduced motion keeps the cats alive but at a fifth of the speed.
     acc += dt * o.speed * (reducedMotion.matches ? 0.2 : 1);
     let steps = 0;
-    while (acc >= STEP && steps < MAX_STEPS) { pond.step(STEP); acc -= STEP; steps++; }
+    while (acc >= STEP && steps < MAX_STEPS) { world.step(STEP); acc -= STEP; steps++; }
     if (steps === MAX_STEPS) acc = 0;
-    wakeAcc += steps * STEP;
-    for (; wakeAcc >= WAKE_STEP; wakeAcc -= WAKE_STEP) {
-      if (renderer.energy) { renderer.depositWake(pond); renderer.diffuse(WAKE_STEP); }
-    }
     if (inView) {
       if (++measured % MEASURE_EVERY_FRAMES === 0 || stale) { stale = false; measure(); }
-      renderer.render(pond);
+      renderer.render(world);
     }
     o.onFrame?.(instance);
     requestAnimationFrame(frame);
   }
 
   addEventListener("pointermove", onMove, { passive: true });
+  addEventListener("pointerdown", onDown, { passive: true });
+  addEventListener("pointerup", onUp, { passive: true });
+  addEventListener("pointercancel", onUp, { passive: true });
   addEventListener("click", onClick);
   addEventListener("blur", calm);
   // Capture: scroll doesn't bubble, and inner scrolling panes move copy too.
@@ -771,42 +773,45 @@ export function mount(target, options = {}) {
   return instance;
 }
 
-// ─── <ascii-pond> ───────────────────────────────────────────────────────────
-/** Ponds held by `keep` name until an element takes them back. */
+// ─── <ascii-cat> ────────────────────────────────────────────────────────────
+/** Worlds held by `keep` name until an element takes them back. */
 const kept = new Map();
 /**
- * <ascii-pond species="koi" count="5" young="0" theme="auto|dark|light" avoid="selector" fixed no-feed keep="name">
+ * <ascii-cat species="cat" count="3" kittens="1" theme="auto|dark|light" avoid="selector" fixed no-feed no-laser keep="name">
  * Without `fixed` it fills itself, so give it a size.
- * With `keep`, a pond removed from the page is held under that name, and the next element with the
- * same name carries on with its fish: client-side routing swaps the element out and back in.
+ * With `keep`, a world removed from the page is held under that name, and the next element with the
+ * same name carries on with its cats: client-side routing swaps the element out and back in.
  */
-class AsciiPondElement extends HTMLElement {
-  connectedCallback() {
-    if (this.instance) return;
-    const attr = (n) => this.getAttribute(n);
-    // Numbers given here go to every species listed.
-    const config = {};
-    for (const n of ["count", "young"]) if (this.hasAttribute(n)) config[n] = Number(attr(n));
-    if (!this.style.display) this.style.display = "block";
-    this.instance = mount(this, {
-      species: (attr("species") || "koi").split(",").map((type) => ({ type: type.trim(), ...config })),
-      theme: attr("theme") || "auto",
-      ...(this.hasAttribute("avoid") ? { avoid: attr("avoid") || null } : {}),
-      feed: !this.hasAttribute("no-feed"),
-      fixed: this.hasAttribute("fixed"),
-      pond: this.takeKept(),
-    });
+if (typeof HTMLElement !== "undefined") {
+  class AsciiCatElement extends HTMLElement {
+    connectedCallback() {
+      if (this.instance) return;
+      const attr = (n) => this.getAttribute(n);
+      // Numbers given here go to every species listed.
+      const config = {};
+      for (const n of ["count", "kittens"]) if (this.hasAttribute(n)) config[n] = Number(attr(n));
+      if (!this.style.display) this.style.display = "block";
+      this.instance = mount(this, {
+        species: (attr("species") || "cat").split(",").map((type) => ({ type: type.trim(), ...config })),
+        theme: attr("theme") || "auto",
+        ...(this.hasAttribute("avoid") ? { avoid: attr("avoid") || null } : {}),
+        feed: !this.hasAttribute("no-feed"),
+        laser: !this.hasAttribute("no-laser"),
+        fixed: this.hasAttribute("fixed"),
+        world: this.takeKept(),
+      });
+    }
+    /** Taken, not shared: two elements stepping one world would run it at double speed. */
+    takeKept() {
+      const name = this.getAttribute("keep"), world = kept.get(name);
+      kept.delete(name);
+      return world;
+    }
+    disconnectedCallback() {
+      if (this.instance && this.hasAttribute("keep")) kept.set(this.getAttribute("keep"), this.instance.world);
+      this.instance?.destroy();
+      this.instance = null;
+    }
   }
-  /** Taken, not shared: two elements stepping one pond would run it at double speed. */
-  takeKept() {
-    const name = this.getAttribute("keep"), pond = kept.get(name);
-    kept.delete(name);
-    return pond;
-  }
-  disconnectedCallback() {
-    if (this.instance && this.hasAttribute("keep")) kept.set(this.getAttribute("keep"), this.instance.pond);
-    this.instance?.destroy();
-    this.instance = null;
-  }
+  if (!customElements.get("ascii-cat")) customElements.define("ascii-cat", AsciiCatElement);
 }
-if (!customElements.get("ascii-pond")) customElements.define("ascii-pond", AsciiPondElement);

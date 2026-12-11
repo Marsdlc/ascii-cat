@@ -2,7 +2,7 @@
 <html lang="en" data-theme="dark">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="An ASCII pond that swims behind the page, follows the cursor and eats when you click the water.">
+<meta name="description" content="ASCII cats that wander behind the page, chase your cursor like a laser dot and come running when you toss a treat.">
 <meta name="theme-color" content="#1a1917">
 <link rel="icon" href="./favicon.svg" type="image/svg+xml">
 <link rel="preload" href="./fonts/geist-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
@@ -15,13 +15,13 @@
     if (light) document.documentElement.dataset.theme = "light";
   } catch (e) {}
 </script>
-<title>ASCII Pond</title>
+<title>ASCII Cat</title>
 <style>
   /* Geist Mono by Vercel, SIL OFL 1.1 — see fonts/GEIST-LICENSE. */
   @font-face { font-family: "Geist Mono"; src: url("./fonts/geist-mono-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
 
   :root {
-    --background-color: #1a1917;     /* the warm black the pond sits on */
+    --background-color: #1a1917;     /* the warm black the cats sit on */
     --foreground-color: #fff7f0;
     --mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo,
             "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", monospace;
@@ -29,17 +29,17 @@
   /* Native scrollbars, form controls and caret colours follow the theme too. */
   :root { color-scheme: dark; }
   :root[data-theme="light"] {
-    --background-color: #f5f4f1;     /* paper: same page the light pond tiles sit on */
+    --background-color: #f5f4f1;     /* paper: same page the light tiles sit on */
     --foreground-color: #262523;
     color-scheme: light;
   }
   :focus-visible { outline: 1px solid color-mix(in srgb, var(--foreground-color) 45%, transparent);
                    outline-offset: 3px; border-radius: 2px; }
   ::selection { background: color-mix(in srgb, var(--foreground-color) 22%, transparent); }
-  /* In forced-colours mode the pond's glyphs turn into unreadable blocks, and it is decoration. */
-  @media (forced-colors: active) { #pond { display: none; } }
+  /* In forced-colours mode the cats' glyphs turn into unreadable blocks, and they are decoration. */
+  @media (forced-colors: active) { #cats { display: none; } }
 
-  /* The page is the pond: the canvas is transparent, and the tiles are mixed toward a
+  /* The page is the floor: the canvas is transparent, and the tiles are mixed toward a
      slightly cooler black than the page, which is what gives them an edge. */
   html, body { margin: 0; height: 100%; background: var(--background-color);
                color: var(--foreground-color); overflow: hidden;
@@ -67,7 +67,7 @@
   .view { display: none; }
   .view[data-active] { display: flex; height: 100%; }
 
-  /* pond: one bottom-left column */
+  /* home: one bottom-left column */
   .hero { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 40px;
           padding: 32px 24px 8rem; box-sizing: border-box; }
   .quote { margin: 0; font-size: 14px; line-height: 1.625; letter-spacing: .02em; opacity: .6;
@@ -117,7 +117,7 @@
   .entries li::before { content: "•"; margin-right: .6em; }
 
 
-  /* wide screens: a 20vw gutter, so the fish have the middle to swim in */
+  /* wide screens: a 20vw gutter, so the cats have the middle to roam */
   @media (min-width: 1024px) {
     .hero, .list { padding-left: 20vw; padding-right: 20vw; }
   }
@@ -127,13 +127,13 @@
 </style>
 
 <body>
-<canvas id="pond" aria-hidden="true"></canvas>
+<canvas id="cats" aria-hidden="true"></canvas>
 
-<nav data-pond-avoid aria-label="Main">
-  <a href="#/">pond</a>
+<nav data-cat-avoid aria-label="Main">
+  <a href="#/">home</a>
   <a href="#/projects">projects</a>
   <a href="#/blog">blog</a>
-  <button type="button" data-pond-ignore role="switch" aria-checked="false" aria-label="Light theme">
+  <button type="button" data-cat-ignore role="switch" aria-checked="false" aria-label="Light theme">
     <svg class="sun" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
       <circle cx="12" cy="12" r="4.6" fill="currentColor"/>
       <g stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
@@ -147,13 +147,13 @@
 </nav>
 
 <main>
-  <section class="view" data-view="pond" data-active>
+  <section class="view" data-view="home" data-active>
     <div class="hero">
-      <blockquote class="quote" data-pond-avoid>still water,<br>slow fish<span class="cursor"></span></blockquote>
-      <div class="intro" data-pond-avoid>
+      <blockquote class="quote" data-cat-avoid>a warm spot,<br>a slow blink<span class="cursor"></span></blockquote>
+      <div class="intro" data-cat-avoid>
         <h1>Hello, I'm Your Name.</h1>
         <p>A line about what you do, at <span class="cite"><a href="https://example.com/" target="_blank" rel="noopener noreferrer">Somewhere</a><span class="card" aria-hidden="true"><b>Somewhere</b><span class="role">Your role</span><span class="dates">2024–Present</span><span class="summary">Hover cards hold the details.</span></span></span>.</p>
-        <p>Click the water to feed the fish.</p>
+        <p>The cats chase your cursor. Click the floor to toss a treat.</p>
         <p class="socials">
           <a class="ink" href="https://github.com/" target="_blank" rel="noopener noreferrer">github</a><span class="sep"> / </span><a class="ink" href="mailto:you@example.com">email</a>
         </p>
@@ -163,7 +163,7 @@
 
   <section class="view" data-view="projects">
     <div class="list">
-      <ul class="entries" data-pond-avoid>
+      <ul class="entries" data-cat-avoid>
         <li><a class="ink" href="#/projects">A project</a></li>
         <li><a class="ink" href="#/projects">Another project</a></li>
       </ul>
@@ -172,7 +172,7 @@
 
   <section class="view" data-view="blog">
     <div class="list">
-      <ul class="entries" data-pond-avoid>
+      <ul class="entries" data-cat-avoid>
         <li><a class="ink" href="#/blog">A post</a></li>
       </ul>
     </div>
@@ -180,12 +180,12 @@
 </main>
 
 <script type="module">
-// The page around the pond: theme toggle with a live wipe, hash routing. The pond itself is
-// src/pond.js; everything it needs from this page is the canvas and the [data-pond-avoid] blocks.
-import { mount } from "./src/pond.js";
+// The page around the cats: theme toggle with a live wipe, hash routing. The cats themselves are
+// src/ascii-cat.js; everything they need from this page is the canvas and the [data-cat-avoid] blocks.
+import { mount } from "./src/ascii-cat.js";
 import { clamp, mix } from "./src/util.js";
 
-const canvas = document.getElementById("pond");
+const canvas = document.getElementById("cats");
 const themeButton = document.querySelector("nav button");
 const THEME_KEY = "theme";
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -220,16 +220,16 @@ function afterFrame({ renderer }) {
 }
 
 const initialLight = storedTheme() ? storedTheme() === "light" : prefersLight.matches;
-const pond = mount(canvas, { theme: initialLight ? "light" : "dark", onFrame: afterFrame });
-// Debug handle: poke the pond from the console.
-window.asciiPond = pond;
+const cats = mount(canvas, { theme: initialLight ? "light" : "dark", onFrame: afterFrame });
+// Debug handle: poke the cats from the console.
+window.asciiCat = cats;
 
-/** Swap the page palette and the pond's, and keep the browser chrome in step; `at` wipes from there. */
+/** Swap the page palette and the cats', and keep the browser chrome in step; `at` wipes from there. */
 function applyTheme(isLight, at) {
   document.documentElement.dataset.theme = isLight ? "light" : "dark";
   themeButton.setAttribute("aria-checked", String(isLight));
   document.querySelector('meta[name="theme-color"]').setAttribute("content", isLight ? "#f5f4f1" : "#1a1917");
-  pond.setTheme(isLight, at);
+  cats.setTheme(isLight, at);
 }
 
 /** Flip the theme, wiping from (x, y) with a soft circle. Reduced motion switches straight over. */
@@ -255,16 +255,16 @@ const views = [...document.querySelectorAll("[data-view]")];
 const navLinks = [...document.querySelectorAll("nav a")];
 
 function route() {
-  const wanted = location.hash.replace(/^#\/?/, "") || "pond";
-  const active = views.some((v) => v.dataset.view === wanted) ? wanted : "pond";
+  const wanted = location.hash.replace(/^#\/?/, "") || "home";
+  const active = views.some((v) => v.dataset.view === wanted) ? wanted : "home";
   for (const v of views) v.toggleAttribute("data-active", v.dataset.view === active);
   for (const a of navLinks) {
-    const target = a.getAttribute("href").replace(/^#\/?/, "") || "pond";
+    const target = a.getAttribute("href").replace(/^#\/?/, "") || "home";
     if (target === active) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   }
-  document.title = active === "pond" ? SITE_TITLE : `${SITE_TITLE} — ${active}`;
-  pond.measure();
+  document.title = active === "home" ? SITE_TITLE : `${SITE_TITLE} — ${active}`;
+  cats.measure();
 }
 
 addEventListener("hashchange", route);

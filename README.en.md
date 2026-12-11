@@ -1,35 +1,34 @@
-# ascii-pond
+# ascii-cat
 
 [简体中文](README.md) | English
 
-Koi made of text characters swim behind your web page. Move the mouse and they come over;
-click the water to drop food. Plain JavaScript: no build step, no dependencies.
+Two cats made of text characters wander behind your web page, nap, and chase each other. The mouse is a
+laser pointer: the cats stare at it, crouch low and pounce. Click the floor to toss them fish treats.
+Plain JavaScript: no build step, no dependencies.
 
-Demo: <https://ascii.3301921.xyz/>
-
-![The pond: dropping food, then switching to the light theme](demo.webp)
+![The cats chasing the laser dot, a handful of treats, then the light theme](demo.webp)
 
 ## Quick start
 
 Add two lines to your page:
 
 ```html
-<script type="module" src="https://cdn.jsdelivr.net/gh/stqfdyr/ascii-pond@main/src/pond.js"></script>
-<ascii-pond fixed></ascii-pond>
+<script type="module" src="https://cdn.jsdelivr.net/gh/Marsdlc/ascii-cat@main/src/ascii-cat.js"></script>
+<ascii-cat fixed></ascii-cat>
 ```
 
-Now there's a pond behind the whole page. For a pond in one spot (say, a post header), drop
-`fixed` and give it a height:
+Now there are cats behind the whole page. For cats in one spot (say, a post header), drop `fixed`
+and give it a height:
 
 ```html
-<ascii-pond style="height: 320px"></ascii-pond>
+<ascii-cat style="height: 320px"></ascii-cat>
 ```
 
-Add `data-pond-avoid` to your content and the fish swim around it, fading out under the text so
-it stays readable:
+Add `data-cat-avoid` to your content and the cats walk around it and never nap on it; one that
+wanders under the text fades out so it stays readable:
 
 ```html
-<article data-pond-avoid>…</article>
+<article data-cat-avoid>…</article>
 ```
 
 To avoid the CDN, copy `src/` into your site and point `src` at it.
@@ -55,109 +54,124 @@ python3 -m http.server 8899
 |---|---|
 | `fixed` | fill the window, as the page background |
 | `theme` | `auto` (follow the system, default), `dark`, `light` |
-| `count`, `young` | how many big and small fish; default depends on pond size |
-| `species` | which creatures, comma-separated; default `koi` |
-| `avoid` | CSS selector for elements the fish swim around; default `[data-pond-avoid]` |
-| `no-feed` | clicks don't drop food |
-| `keep` | a name: when the element leaves the page its pond is held, and the next element with the same name carries on with the same fish. For client-side routing (Astro, Turbo…); a full reload still starts over |
+| `count`, `kittens` | how many grown cats and kittens; by default the two grown cats and no kittens |
+| `species` | which creatures, comma-separated; default `cat` |
+| `avoid` | CSS selector for elements the cats walk around; default `[data-cat-avoid]` |
+| `no-feed` | clicks don't toss treats |
+| `no-laser` | the pointer isn't a laser dot; the cats only glance at it |
+| `keep` | a name: when the element leaves the page its cats are held, and the next element with the same name carries on with them. For client-side routing (Astro, Turbo…); a full reload still starts over |
 
 ### From JavaScript
 
 ```js
-import { mount } from "./src/pond.js";
+import { mount } from "./src/ascii-cat.js";
 
-const pond = mount(document.body, {
+const cats = mount(document.body, {
   theme: "auto",
-  species: [{ type: "koi", count: 4, young: 1 }],
+  species: [{ type: "cat", count: 2 }],
   palette: { dark: { page: [16, 16, 20] } },  // set to your page background
 });
 
-pond.feed(200, 150);            // drop food at (200, 150)
-pond.setTheme(true, { x, y });  // switch to light, spreading out from (x, y)
-pond.destroy();                 // remove the pond
+cats.feed(200, 150);            // toss treats at (200, 150)
+cats.setTheme(true, { x, y });  // switch to light, spreading out from (x, y)
+cats.destroy();                 // remove it
 ```
 
 `mount` takes a `<canvas>` or any element (it adds a canvas inside). Pass `document.body` and it
-fills the page. It returns `{ pond, renderer, canvas, feed, setTheme, measure, destroy }`.
+fills the page. It returns `{ world, renderer, canvas, feed, setTheme, measure, destroy }`.
 
 | Option | Default | What it does |
 |---|---|---|
-| `species` | `["koi"]` | as the attribute; also `{ type, count, young }` or a species object |
+| `species` | `["cat"]` | as the attribute; also `{ type, count, kittens }` or a species object |
 | `theme` | `"auto"` | as the attribute; after `setTheme()` it stops following the system |
-| `avoid` | `"[data-pond-avoid]"` | as the attribute; `null` turns it off |
-| `ignore` | links, buttons, inputs, `[data-pond-ignore]` | clicks here don't drop food |
-| `feed` | `true` | click to drop food |
+| `avoid` | `"[data-cat-avoid]"` | as the attribute; `null` turns it off |
+| `ignore` | links, buttons, inputs, `[data-cat-ignore]` | clicks here don't toss treats, and the laser dot hides over them |
+| `feed` | `true` | click to toss treats |
+| `laser` | `true` | the pointer is a laser dot |
 | `fixed` | on when mounted on `<body>` | fill the window |
-| `speed` | `1` | swim speed; drops to 0.2× when the system asks for reduced motion |
-| `palette` | `{}` | colour overrides; see `DARK` in `src/pond.js` for the keys |
+| `speed` | `1` | how fast everything moves; drops to 0.2× when the system asks for reduced motion |
+| `palette` | `{}` | colour overrides; see `DARK` in `src/ascii-cat.js` and `COLORS` in `src/cat.js` for the keys |
 | `onFrame` | | called after each frame |
-| `pond` | | the `pond` from an earlier `mount` to carry on with, instead of new fish |
+| `world` | | the `world` from an earlier `mount` to carry on with, instead of new cats |
 
 The canvas is transparent and the tiles are blended toward `bg`, so set `page` and `bg` in
-`palette` close to your page background, or the pond won't match the page.
+`palette` close to your page background, or the cats won't match the page.
 
 ## Add a creature
 
-Koi are the first species (`src/koi.js`). A species is an object with these functions:
+Cats are the species that ships (`src/cat.js`). A species is an object with these functions:
 
 ```js
 {
-  name: "jellyfish",
+  name: "dog",
   colors: { dark: { … }, light: { … } },  // extra colours it uses
-  seed(pond) {},                           // create the first ones, push into pond.creatures
-  step(pond, creature, dt) {},             // update one creature (120 times a second)
+  seed(world) {},                          // create the first ones, push into world.creatures
+  step(world, creature, dt) {},            // update one creature (120 times a second)
   draw(renderer, creature, time) {},       // draw it into renderer.grid
-  grow(pond) {},                           // optional: once a resize holds still 1.5 s, add or remove to suit
-  wake(renderer, creature) {},             // optional: stir the water, renderer.stir(x, y, amount)
-  splash(pond, pellet) {},                 // optional: food just hit the water
-  floating(pond, pellet) {},               // optional: called on every update while food floats
+  grow(world) {},                          // optional: once a resize holds still 1.5 s, add or remove to suit
+  landed(world, treat) {},                 // optional: a treat just hit the floor
+  lying(world, treat) {},                  // optional: called on every update while a treat lies there
 }
 ```
 
-Each creature needs `species` (this object) and `depth` (0 = bottom, 1 = surface; deeper ones
-are drawn first); set `gone = true` on one to remove it after the step. Register it with `SPECIES.jellyfish = (config) => ({ … })`, or pass it straight
-to the `species` option.
+Each creature needs `species` (this object) and `depth` (lower ones are drawn first, under the
+rest); set `gone = true` on one to remove it after the step. Register it with
+`SPECIES.dog = (config) => ({ … })`, or pass it straight to the `species` option.
 
 ## How it works
 
 - The simulation always runs 120 steps a second, so motion looks the same on 60 Hz and 144 Hz screens.
-- Each koi is a 20-segment spine that follows its head. Every screen cell is checked against it
-  (body, fin, eye or barbel) and drawn as a tile with a character on it. Markings stick to the
-  body, so they bend with the fish.
-- Each fish has its own temperament and switches between cruising, gliding, exploring, resting,
-  rising and following another fish. Strokes come light and strong, turns small and large, each
-  followed by a glide. Hungry fish fight over food; full ones can't be bothered, and a fed pond
-  stays lively for a while.
-- Now and then a fish bolts right across the pond; fish in its way scatter, and one may race it.
-- When fish meet they play: one chases another hard and the one caught bolts and swerves, two that
-  meet head-on whirl round each other, two side by side race, and a fish heading off may gather a
-  few followers swimming abreast. Once in a long while the whole pond tours together behind one
-  fish. Nothing runs on a timer; it comes down to who meets whom, and whether they're in the mood.
-- Now and then a fish startles at nothing and darts off, and its neighbours flinch. Dragging a
-  finger across the water leaves ripples.
-- With reduced motion on, the fish swim slower and feeding still works. In forced-colours (high
-  contrast) mode the pond is hidden.
+- Each cat is seen from above: a 15-node spine from nose to tail root that follows its head, plus a
+  tail and four paws of their own. Every screen cell near it is checked against head, ears, body,
+  tail, paws and whiskers and drawn as a tile with a character on it. The eyes and nose are stamped
+  into one cell each, so a face never flickers as the head turns. Markings stick to the body, so
+  stripes bend with it.
+- The two cats are drawn from a pair of real American shorthairs, both silver classic tabbies: three
+  lines down the back, a butterfly over the shoulders, a bullseye on each flank, an M on the
+  forehead, and rings down the tail to a black tip. One is silver all over; the other is a little
+  bigger, with heavier dark markings and a white muzzle, chest, belly and paws.
+- Sitting, the body draws up and the haunches spread; loafing, the paws tuck in; asleep, it curls
+  into a ball with the tail wrapped round and lets out the odd z. Walking has a gait that breaks
+  into a gallop at speed, and leaves a fading trail of paw prints.
+- Each cat has its own temperament and moves between strolling, roaming, sitting and looking about,
+  grooming, loafing, sleeping when it's tired (stretching when it wakes), and tagging after another
+  cat. Before it settles it finds an open spot: never on the text, never on another cat.
+- The pointer is a laser dot. Cats nearby that are awake turn to watch it; the keen ones run over,
+  crouch with the rump going, and pounce, batting at it if they land on it. Two at most go after it
+  at once; the others watch. They tire of it after a while, and come back to it later.
+- Treats: cats hear one land and come, the hungry first; full ones amble over or can't be bothered,
+  and a sleeping one may not wake. Each treat takes a moment of head-down chewing, then a sniff
+  about for more.
+- When cats meet: head-on they touch noses, and then one may pounce on the other, they may wrestle,
+  or they go their ways; side by side they race; one behind the other gives chase or tags along.
+  Now and then one gets the zoomies and tears across the
+  page, and running full tilt into a resting cat sends it leaping off with its fur on end.
+- With reduced motion on, the cats move slower and treats still work. In forced-colours (high
+  contrast) mode they are hidden.
 
 ## Files
 
 | File | Contents |
 |---|---|
-| `src/pond.js` | engine: pond, water, rendering, theme switch, `mount()`, `<ascii-pond>` |
-| `src/koi.js` | koi |
+| `src/ascii-cat.js` | engine: floor, paw prints and treats, laser dot, rendering, theme switch, `mount()`, `<ascii-cat>` |
+| `src/cat.js` | the cats |
 | `src/util.js` | shared maths |
 | `index.html` | one-page template |
 | `favicon.svg` | the template's tab icon |
 | `demo.webp` | the demo animation in this README |
-| `examples/embed.html` | embed example |
+| `examples/embed.html` | embedding example |
 | `fonts/` | Geist Mono, used by the template |
 
-Needs ES modules, custom elements and `ResizeObserver`; the template also uses CSS `color-mix()`.
-Any mainstream browser from the last few years works.
+Browsers need ES modules, custom elements and `ResizeObserver`; the template also uses CSS
+`color-mix()`. Any mainstream browser from the last few years is fine.
 
-## Thanks
+## Credits
 
-Thanks to [stackedlol/ascii-sharks](https://github.com/stackedlol/ascii-sharks) for the inspiration.
+Adapted from [stqfdyr/ascii-pond](https://github.com/stqfdyr/ascii-pond) (a koi pond): the engine,
+rendering and template come from there. Inspired by
+[stackedlol/ascii-sharks](https://github.com/stackedlol/ascii-sharks).
 
 ## License
 
-MIT, see [`LICENSE`](LICENSE). The bundled Geist Mono font is under the SIL OFL 1.1, see [`fonts/GEIST-LICENSE`](fonts/GEIST-LICENSE).
+MIT, see [`LICENSE`](LICENSE). The bundled Geist Mono font is SIL OFL 1.1, see
+[`fonts/GEIST-LICENSE`](fonts/GEIST-LICENSE).
