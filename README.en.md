@@ -37,7 +37,7 @@ To avoid the CDN, copy `src/` into your site and point `src` at it.
 
 ## Use the template
 
-`index.html` is a ready-made one-page site: top nav, three pages, dark/light switch. Fork the
+`index.html` is a ready-made one-page site: a short intro and a dark/light switch. Fork the
 repo, change the title and the text, done.
 
 Preview it over http (ES modules don't load from a double-clicked file):
