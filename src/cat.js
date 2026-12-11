@@ -36,8 +36,8 @@ const PLAY_ODDS = 0.8;
  */
 const MOODS = {
   walk:    { weight: () => 3, secs: [5, 14], speed: [0.8, 1.1], social: true },
-  explore: { weight: (k) => 1.5 * k.energy, secs: [8, 18], speed: [1.15, 1.45], social: true },
-  follow:  { weight: (k) => (k.kitten ? 2.5 : 0.7), secs: [8, 16], speed: [0.9, 1.25] },
+  explore: { weight: (k) => 1.5 * k.energy * (k.lively ? 1.5 : 1), secs: [8, 18], speed: [1.15, 1.45], social: true },
+  follow:  { weight: (k) => (k.kitten ? 2.5 : k.clingy ? 2.2 : 0.7), secs: [8, 16], speed: [0.9, 1.25] },
   sit:     { weight: () => 2.2, secs: [5, 14], rest: true, social: true },
   groom:   { weight: () => 1.1, secs: [5, 10], rest: true },
   loaf:    { weight: (k) => 1.2 / k.energy, secs: [10, 25], rest: true },
@@ -51,9 +51,10 @@ const MOODS = {
   tussle:  { secs: [4, 8], speed: [1.6, 2.2], brisk: true },
   zoomies: { secs: [4, 9], speed: [3.6, 4.4], brisk: true },
   hunt:    { secs: [10, 35] },                            // the laser dot
+  visit:   { secs: [12, 30], speed: [0.9, 1.2] },         // comes to sit by the pointer (a clingy one)
   flee:    { secs: [1, 1.8], speed: [3.8, 4.4], brisk: true },
 };
-const TRAVEL = new Set(["walk", "explore", "follow", "search", "chase", "tussle", "zoomies"]);
+const TRAVEL = new Set(["walk", "explore", "follow", "search", "chase", "tussle", "zoomies", "visit"]);
 
 // what a point of the cat is
 const F_FUR = 1, F_EAR_IN = 2, F_WHISKER = 3;
@@ -92,10 +93,22 @@ const COLORS = {
  * down the spine, a butterfly over the shoulders, a bullseye on each flank, an M on the forehead,
  * rings down the tail to a black tip. `bold` is how heavy the markings run; `white` gives a white
  * muzzle, chest, belly and paws.
+ *
+ * Each has her own temperament, as ranges the cat's traits are drawn from, and flags:
+ *   lively   up and about: rests less, gets the zoomies more, walks a little quicker
+ *   greedy   hungry again soon, never full, hears a treat from anywhere and wakes for one
+ *   clingy   comes to sit by the pointer when it rests on the page; keeps close to the other cat
+ *   playful  can't leave the laser dot alone, and is forever starting a game with the other cat
  */
 const COATS = {
-  silver:      { fur: "catSilver", dark: "catSilverDark", pale: "catSilverPale", bold: 1, eye: "catHazel", nose: "catBrick", size: [0.9, 0.96] },
-  silverWhite: { fur: "catSilver", dark: "catSilverDark", pale: "catSilverPale", bold: 1.3, white: true, eye: "catHazel", nose: "catPink", size: [1.02, 1.08] },
+  silver: {
+    fur: "catSilver", dark: "catSilverDark", pale: "catSilverPale", bold: 1, eye: "catHazel", nose: "catBrick", size: [0.9, 0.96],
+    temper: { energy: [1.3, 1.45], appetite: [0.95, 1], curiosity: [0.45, 0.65], sociable: [0.4, 0.6], lively: true, greedy: true },
+  },
+  silverWhite: {
+    fur: "catSilver", dark: "catSilverDark", pale: "catSilverPale", bold: 1.3, white: true, eye: "catHazel", nose: "catPink", size: [1.02, 1.08],
+    temper: { energy: [0.85, 1], appetite: [0.55, 0.7], curiosity: [0.9, 1], sociable: [0.9, 1], clingy: true, playful: true },
+  },
 };
 
 // ─── outline: everything as a fraction of body length ───────────────────────
@@ -211,6 +224,7 @@ function spawn(world, species, { kitten = false, offscreen = false, mood = "walk
   const base = clamp(Math.min(W, H) * 0.27, 90, 245);
   const coat = pickCoat(world, species);
   const length = base * rand(...COATS[coat].size) * (kitten ? 0.6 : 1);
+  const temper = COATS[coat].temper ?? {};
   const seg = length / (NODES - 1);
   let x = rand(W * 0.15, W * 0.85), y = rand(H * 0.15, H * 0.85), heading = rand(0, TAU);
   if (offscreen) {
@@ -243,10 +257,15 @@ function spawn(world, species, { kitten = false, offscreen = false, mood = "walk
     turn: 0,
     turnRate: 0,
     wander: 0,
-    curiosity: kitten ? rand(0.7, 1) : rand(0.3, 1),
-    energy: (kitten ? 1.3 : 1) * rand(0.75, 1.25),
-    appetite: rand(0.55, 1),
-    sociable: rand(0.3, 1),
+    curiosity: rand(...(temper.curiosity ?? [0.3, 1])),
+    energy: (kitten ? 1.3 : 1) * rand(...(temper.energy ?? [0.75, 1.25])),
+    appetite: rand(...(temper.appetite ?? [0.55, 1])),
+    sociable: rand(...(temper.sociable ?? [0.3, 1])),
+    lively: !!temper.lively,
+    greedy: !!temper.greedy,
+    clingy: !!temper.clingy,
+    playful: !!temper.playful,
+    nextVisit: rand(5, 20),
     social: rand(0, 0.6),
     hunger: rand(0.6, 1),
     tired: rand(0.1, 0.7),
@@ -362,12 +381,13 @@ function landed(world, species, f) {
     if (d >= HEAR_RANGE) continue;
     if (k.food) k.rush = Math.max(k.rush, k.appetite * k.hunger);
     else if (k.reactAt <= t && t > k.deaf) {
-      const sleepy = k.mood === "sleep" ? 1 : k.mood === "loaf" ? 0.4 : 0;
-      const drive = clamp(k.appetite * k.hunger * rand(0.75, 1.2) - 0.25 * sleepy, 0, 1);
+      const sleepy = (k.mood === "sleep" ? 1 : k.mood === "loaf" ? 0.4 : 0) * (k.greedy ? 0.3 : 1);
+      // A greedy one always wants it, and is off before the others have looked up.
+      const drive = k.greedy ? rand(0.85, 1) : clamp(k.appetite * k.hunger * rand(0.75, 1.2) - 0.25 * sleepy, 0, 1);
       // A full or sleepy one may let it go; it still takes a treat it walks past.
-      if (drive < 0.4 && (d > HEAR_RANGE * 0.3 || sleepy) && Math.random() < 0.7) { k.deaf = t + rand(4, 10); continue; }
+      if (drive < 0.45 && (d > HEAR_RANGE * 0.3 || sleepy) && Math.random() < 0.75) { k.deaf = t + rand(6, 14); continue; }
       k.drive = drive;
-      k.reactAt = t + 0.15 + 0.6 * (d / HEAR_RANGE) + 1.1 * (1 - drive) + 0.3 * (1 - k.curiosity) + 1.4 * sleepy + rand(0, 0.4);
+      k.reactAt = t + (0.15 + 0.6 * (d / HEAR_RANGE) + 1.1 * (1 - drive) + 0.3 * (1 - k.curiosity) + 1.4 * sleepy + rand(0, 0.4)) * (k.greedy ? 0.5 : 1);
     }
   }
   // Nobody within earshot: the nearest awake cat still comes, a beat later, so a toss is never ignored.
@@ -398,18 +418,19 @@ function step(world, k, dt) {
   const W = world.width, H = world.height, ptr = world.pointer, time = world.time;
   const L = k.length, nodes = k.nodes;
   const hx = nodes[0], hy = nodes[1];
-  const walk = L * WALK * (k.kitten ? 1.2 : 1);
+  const walk = L * WALK * (k.kitten ? 1.2 : 1) * (k.lively ? 1.12 : 1);
 
-  k.hunger = Math.min(1, k.hunger + dt / 150);
-  k.social = Math.min(1, k.social + dt / 200);
+  k.hunger = Math.min(1, k.hunger + dt / (k.greedy ? 70 : 150));
+  k.social = Math.min(1, k.social + dt / (k.playful ? 100 : 200));
   k.tired = clamp(k.tired + dt * (k.mood === "sleep" ? -1 / 45 : k.mood === "loaf" ? -1 / 150 : 1 / (220 * k.energy)), 0, 1);
   if (k.reactAt && time >= k.reactAt) { k.rush = Math.max(k.rush, k.drive); k.reactAt = 0; }
 
   // ── what to do ──
   let food = null;
   if (!k.leaving && k.reactAt <= time && k.mood !== "eat" && k.mood !== "flee") {
-    const range = k.rush > 0 || k.mood === "search" ? Infinity
-      : k.mood === "sleep" ? L * 0.3 : time < k.deaf ? L * 0.7 : L * 2.4;
+    // A greedy one spots a treat from much further off, and smells one even asleep.
+    const range = k.rush > 0 || k.mood === "search" || (k.greedy && k.mood !== "sleep") ? Infinity
+      : k.mood === "sleep" ? L * (k.greedy ? 1.5 : 0.3) : time < k.deaf ? L * 0.7 : L * (k.greedy ? 5 : 2.4);
     food = pickFood(world, k, hx, hy, range);
     // Up and off after it, whatever it was doing.
     if (food && !TRAVEL.has(k.mood)) setMood(world, k, "walk", true);
@@ -429,18 +450,24 @@ function step(world, k, dt) {
     const busy = k.mood === "hunt" || k.mood === "eat" || k.mood === "flee" || k.leaving || time < k.huntCool ||
       world.creatures.filter((o) => o.species === k.species && o.mood === "hunt").length >= 2;
     const moving = time - ptr.movedAt < 0.6;
-    const reach = L * (2 + 5 * k.curiosity) * (k.mood === "sleep" ? 0.25 : k.mood === "loaf" ? 0.6 : 1);
-    if (!busy && moving && dotD < reach && Math.random() < 0.3 + 0.5 * k.curiosity) {
+    const reach = L * (2 + 5 * k.curiosity) * (k.playful ? 1.4 : 1) * (k.mood === "sleep" ? 0.25 : k.mood === "loaf" ? 0.6 : 1);
+    if (!busy && moving && dotD < reach && Math.random() < (k.playful ? 0.95 : 0.3 + 0.5 * k.curiosity)) {
       setMood(world, k, "hunt", true);
       k.hp = "stalk";
+      if (k.playful) k.moodUntil += (k.moodUntil - time) * 0.6;
     }
+  }
+  // A clingy one comes over to wherever the pointer has come to rest, and sits by it.
+  if (!food && k.clingy && ptr.active && time > k.nextVisit && time - ptr.movedAt > 1.5 && free(k) && k.mood !== "visit") {
+    k.nextVisit = time + rand(25, 60);
+    if (Math.hypot(ptr.x - hx, ptr.y - hy) < Math.hypot(W, H) * 0.8) setMood(world, k, "visit", true);
   }
 
   if (!food && k.mood !== "hunt" && time > k.moodUntil) nextMood(world, k);
   if (!food && TRAVEL.has(k.mood) && !k.leaving && !k.then) {
     // Now and then, out of nowhere, it tears off across the room.
     if (time > k.nextZoom) {
-      k.nextZoom = time + randGap(ZOOM_GAP / k.energy, 30);
+      k.nextZoom = time + randGap(ZOOM_GAP / k.energy * (k.lively ? 0.5 : 1), 30);
       if (free(k) && inOpen(world, k)) zoomies(world, k);
     }
     if (time > k.nextGlance) glance(world, k);
@@ -636,7 +663,8 @@ function step(world, k, dt) {
       k.wasEating = false;
       setMood(world, k, "eat", true);
       k.rush = Math.min(1, k.rush + 0.15 * k.hunger);
-      k.hunger = Math.max(0.3, k.hunger - 0.12);
+      // A greedy one is never really full.
+      k.hunger = k.greedy ? Math.max(0.6, k.hunger - 0.05) : Math.max(0.2, k.hunger - 0.18);
     }
   }
   if (!food && m !== "search") k.rush = Math.max(0, k.rush - dt * 0.5);
@@ -724,7 +752,7 @@ function pose(world, k, dt, laser, dotD, look, food) {
   const slow = k.speed < walk * 0.3;
   const ease = (v, to, rate) => v + (to - v) * Math.min(1, dt * rate);
 
-  const sit = slow && (m === "sit" || m === "groom") ? 1 : 0;
+  const sit = slow && (m === "sit" || m === "groom" || m === "visit") ? 1 : 0;
   const lie = slow && m === "loaf" ? 1 : 0;
   const curl = slow && m === "sleep" ? 1 : 0;
   if (curl && !k.curlSet) setCurl(k);
@@ -753,6 +781,7 @@ function pose(world, k, dt, laser, dotD, look, food) {
   // Head: where it looks, relative to the body.
   if (look === null) {
     if (laser && dotD < L * 7 && m !== "sleep" && k.speed < walk * 1.5) look = Math.atan2(world.pointer.y - k.nodes[1], world.pointer.x - k.nodes[0]);
+    else if (m === "visit" && world.pointer.active) look = Math.atan2(world.pointer.y - k.nodes[1], world.pointer.x - k.nodes[0]);
     else if ((m === "greet" || m === "follow" || m === "tussle") && k.follow) look = Math.atan2(k.follow.nodes[1] - k.nodes[1], k.follow.nodes[0] - k.nodes[0]);
   }
   const body = Math.atan2(k.nodes[NECK * 2 + 1] - k.nodes[(NECK + 1) * 2 + 1], k.nodes[NECK * 2] - k.nodes[(NECK + 1) * 2]);
@@ -772,7 +801,7 @@ function pose(world, k, dt, laser, dotD, look, food) {
   k.earFlat = ease(k.earFlat, m === "flee" ? 1 : m === "tussle" ? 0.6 : k.crouch > 0.8 ? 0.25 : 0, 6);
 
   // Eyes: shut asleep, heavy while loafing (a slow blink), wide on the hunt; blinks on their own clock.
-  const open = m === "sleep" ? 0 : m === "loaf" ? 0.5 + 0.5 * Math.sin(time * 0.8 + k.id) : k.groom > 0.5 ? 0.3 : 1;
+  const open = m === "sleep" ? 0 : m === "loaf" || (m === "visit" && k.sit > 0.5) ? 0.5 + 0.5 * Math.sin(time * 0.8 + k.id) : k.groom > 0.5 ? 0.3 : 1;
   if (time > k.nextBlink) { k.blinkUntil = time + 0.14; k.nextBlink = time + rand(2, 7); }
   k.eyes = time < k.blinkUntil ? 0 : ease(k.eyes, open, 4);
   k.wide = ease(k.wide, m === "hunt" || m === "tussle" || m === "zoomies" ? 1 : 0, 4);
@@ -835,7 +864,7 @@ function hunt(world, k, laser, d) {
   }
   if (time > k.moodUntil && k.hp !== "pounce") {
     // Had enough, for now.
-    k.huntCool = time + rand(12, 40) / k.curiosity;
+    k.huntCool = time + rand(12, 40) / k.curiosity * (k.playful ? 0.3 : 1);
     setMood(world, k, Math.random() < 0.5 ? "groom" : "walk");
     return;
   }
@@ -879,12 +908,12 @@ function nextMood(world, k) {
   if ((m === "sleep" || m === "loaf") && Math.random() < 0.65) return setMood(world, k, "stretch", true);
   if (m === "stretch") return setMood(world, k, "walk", true);
   if (m === "flee") return setMood(world, k, Math.random() < 0.6 ? "groom" : "sit");
-  if (m === "eat") return setMood(world, k, k.rush > 0.2 ? "search" : Math.random() < 0.5 ? "groom" : "sit");
+  if (m === "eat") return setMood(world, k, k.rush > 0.2 || k.greedy ? "search" : Math.random() < 0.5 ? "groom" : "sit");
   if (m === "zoomies" && Math.random() < 0.5) return setMood(world, k, Math.random() < 0.5 ? "sit" : "groom");
   if (m === "greet" && k.follow && world.creatures.includes(k.follow)) {
     // Nose to nose, and then: one may pounce on the other, or they wrestle, or go their ways.
     const o = k.follow;
-    const r = Math.random() * (k.energy + o.energy) / 2;
+    const r = Math.random() * (k.energy + o.energy) / 2 + (k.playful || o.playful ? 0.3 : 0);
     if (free(o) && r > 0.6) return playChase(world, k, o);
     if (free(o) && r > 0.45) return playTussle(world, k, o);
   }
@@ -950,9 +979,23 @@ function spotOk(world, k, x, y, L) {
   return true;
 }
 
-/** The nearest good spot, tried at random within a few body lengths; null if none turned up. */
+/**
+ * The nearest good spot, tried at random within a few body lengths; null if none turned up. A
+ * clingy one first tries right up against the other cat.
+ */
 function findSpot(world, k) {
   const L = k.length;
+  if (k.clingy) {
+    const o = world.creatures.find((c) => c !== k && c.species === k.species && !c.leaving);
+    if (o) {
+      const cx = o.curl > 0.5 && o.curlSet ? o.curlCx : o.nodes[14], cy = o.curl > 0.5 && o.curlSet ? o.curlCy : o.nodes[15];
+      for (let i = 0; i < 12; i++) {
+        const a = rand(0, TAU), r = (L + o.length) * 0.52;
+        const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
+        if (spotOk(world, k, x, y, L)) return { x, y };
+      }
+    }
+  }
   let best = null, bestD = Infinity;
   for (let i = 0; i < 14; i++) {
     const a = rand(0, TAU), r = rand(0.5, 5) * L;
@@ -999,7 +1042,7 @@ function glance(world, k) {
   const along = (o.nodes[0] - k.nodes[0]) * Math.cos(k.heading) + (o.nodes[1] - k.nodes[1]) * Math.sin(k.heading);
   if (Math.abs(along) < k.length * 0.5) { zoomies(world, k); race(world, o, k); return; }
   if (along < 0) [k, o] = [o, k];
-  if (Math.random() < 0.35 * (k.energy + o.energy)) playChase(world, k, o);
+  if (Math.random() < 0.35 * (k.energy + o.energy) + (k.playful || o.playful ? 0.3 : 0)) playChase(world, k, o);
   else { setMood(world, k, "follow", true); k.follow = o; }
 }
 
@@ -1063,6 +1106,15 @@ function moodGoal(world, k) {
     GOAL.x = o.nodes[t] - Math.sin(o.heading) * L * side;
     GOAL.y = o.nodes[t + 1] + Math.cos(o.heading) * L * side;
     if (o.speed < 1 && Math.hypot(GOAL.x - hx, GOAL.y - hy) < L * 0.8) return STOP;
+    return GOAL;
+  }
+  if (m === "visit") {
+    const p = world.pointer;
+    if (!p.active) { setMood(world, k, "walk", true); return null; }
+    // A spot just short of the pointer, on her side of it; there she sits and looks up at it.
+    const dx = hx - p.x, dy = hy - p.y, d = Math.hypot(dx, dy) || 1;
+    GOAL.x = p.x + (dx / d) * L * 0.55; GOAL.y = p.y + (dy / d) * L * 0.55;
+    if (Math.hypot(GOAL.x - hx, GOAL.y - hy) < L * (k.speed < 1 ? 0.9 : 0.3)) return STOP;
     return GOAL;
   }
   if (m === "greet") {

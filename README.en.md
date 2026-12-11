@@ -6,6 +6,8 @@ Two cats made of text characters wander behind your web page, nap, and chase eac
 laser pointer: the cats stare at it, crouch low and pounce. Click the floor to toss them fish treats.
 Plain JavaScript: no build step, no dependencies.
 
+Demo: <https://cat.dulc.dev/>
+
 ![The cats chasing the laser dot, a handful of treats, then the light theme](demo.webp)
 
 ## Quick start
@@ -130,6 +132,13 @@ rest); set `gone = true` on one to remove it after the step. Register it with
   lines down the back, a butterfly over the shoulders, a bullseye on each flank, an M on the
   forehead, and rings down the tail to a black tip. One is silver all over; the other is a little
   bigger, with heavier dark markings and a white muzzle, chest, belly and paws.
+- They have their own temperaments. The silver one is lively and greedy: she rests less, runs more
+  and gets the zoomies most; she is hungry again soon and never full, spots a treat from across the
+  page, wakes up for one, and is always first there, sniffing about for more afterwards. The one
+  with the white belly is clingy and playful: when the pointer comes to rest on the page she walks
+  over, sits by it looking up with slow blinks, and follows it if it moves off; she tags after the
+  other cat and settles down right beside her; she can hardly leave the laser dot alone, and is the
+  one who starts the chasing and wrestling.
 - Sitting, the body draws up and the haunches spread; loafing, the paws tuck in; asleep, it curls
   into a ball with the tail wrapped round and lets out the odd z. Walking has a gait that breaks
   into a gallop at speed, and leaves a fading trail of paw prints.
