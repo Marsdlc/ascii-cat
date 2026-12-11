@@ -112,16 +112,22 @@ const COATS = {
 };
 
 // ─── outline: everything as a fraction of body length ───────────────────────
-/** Top-down half width: a round head, a neck, shoulders, a broad belly and hips, a round rump. */
+const HEAD_C = 0.15, HEAD_W = 0.225;               // head centre along the spine, and its half width
+/**
+ * Top-down half width: a big round head wider than the neck behind it, shoulders, an even belly
+ * and hips, a round rump. Not pear-shaped, and no pointed snout: that reads as a mouse.
+ */
 function halfWidth(s) {
   if (s < 0 || s >= 1) return 0;
-  const head = s < 0.3 ? 0.18 * Math.sqrt(Math.max(0, 1 - ((s - 0.15) / 0.15) ** 2)) : 0;
+  // A broad, blunt-muzzled head, not a wedge: a superellipse, full in the cheeks and flat at the front.
+  const u = Math.abs(s - HEAD_C) / HEAD_C;
+  const head = u < 1 ? HEAD_W * (1 - u ** 2.6) ** (1 / 2.6) : 0;
   let body = 0;
   if (s < 0.2) body = 0;
-  else if (s < 0.45) body = 0.12 + 0.075 * smoothstep(0.22, 0.45, s);
-  else if (s < 0.7) body = 0.195 + 0.025 * smoothstep(0.45, 0.7, s);
-  else if (s < 0.88) body = 0.22 - 0.02 * smoothstep(0.7, 0.88, s);
-  else body = 0.2 * Math.sqrt(1 - ((s - 0.88) / 0.12) ** 2);
+  else if (s < 0.45) body = 0.09 + 0.09 * smoothstep(0.24, 0.45, s);
+  else if (s < 0.7) body = 0.18 + 0.01 * smoothstep(0.45, 0.7, s);
+  else if (s < 0.88) body = 0.19 - 0.01 * smoothstep(0.7, 0.88, s);
+  else body = 0.18 * Math.sqrt(1 - ((s - 0.88) / 0.12) ** 2);
   return Math.max(head, body);
 }
 
@@ -133,22 +139,22 @@ function width(k, s) {
   return w * (1 + 0.03 * k.curl * Math.sin(k.breath));
 }
 
-/** The tail's half width: even, with a round tip; puffed up when scared. */
+/** The tail's half width: thick and even to a round tip, not a thin taper; puffed up when scared. */
 function tailWidth(k, s) {
   if (s < 0 || s > 1) return 0;
-  let w = (0.046 - 0.01 * s) * (1 + 0.8 * k.puff) * (k.kitten ? 1.15 : 1);
+  let w = (0.058 - 0.008 * s) * (1 + 0.8 * k.puff) * (k.kitten ? 1.15 : 1);
   if (s > 0.9) w *= Math.sqrt(1 - ((s - 0.9) / 0.1) ** 2);
   return w;
 }
 
 /**
- * Ears: big triangles off the sides of the head, tips out level with the nose like a drawn cat's;
+ * Ears: big triangles at the front corners of the head, tips out level with the nose like a drawn cat's;
  * laid flat they point back. 1 outer fur, 2 the pink inside, 0 neither.
  */
 function earAt(k, s, a) {
   const z = k.kitten ? 1.12 : 1, flat = k.earFlat;
-  const bx = 0.05, by = 0.1 * z, ox = 0.21, oy = 0.17 * z;
-  const tx = 0.0 + 0.3 * flat, ty = (0.22 + 0.02 * flat) * z;
+  const bx = 0.07, by = 0.09 * z, ox = 0.25, oy = 0.2 * z;
+  const tx = -0.01 + 0.3 * flat, ty = (0.29 - 0.03 * flat) * z;
   if (!inTriangle(s, a, bx, by, ox, oy, tx, ty)) return 0;
   // The inside of the ear, the triangle shrunk toward its middle.
   const cx = (bx + ox + tx) / 3, cy = (by + oy + ty) / 3, f = 1 / 0.5;
