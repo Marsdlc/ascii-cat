@@ -688,10 +688,31 @@ export function mount(target, options = {}) {
   }
   // Over a link or button the pointer is for the page, not the cats: the dot goes out.
   const onMove = (e) => point(e, (e.pointerType !== "touch" || touching) && !e.target?.closest?.(o.ignore));
-  const onDown = (e) => { if (e.pointerType === "touch") { touching = true; point(e, true); } };
-  const onUp = (e) => { if (e.pointerType === "touch") { touching = false; world.pointer.active = false; } };
+  // Safari on iPhone sends no click for a tap on plain page, so a short, still touch is a tap of
+  // its own; a click that follows one anyway (other browsers) is then the same tap, not a second.
+  let tap = null, tappedAt = -1e9;
+  const onDown = (e) => {
+    if (e.pointerType !== "touch") return;
+    touching = true;
+    point(e, true);
+    tap = { x: e.clientX, y: e.clientY, t: e.timeStamp };
+  };
+  const onUp = (e) => {
+    if (e.pointerType !== "touch") return;
+    touching = false;
+    world.pointer.active = false;
+    if (tap && e.timeStamp - tap.t < 500 && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 12) {
+      tappedAt = performance.now();
+      toss(e);
+    }
+    tap = null;
+  };
+  // A touch the browser took over (a scroll, a pinch) is no tap.
+  const onCancel = () => { touching = false; world.pointer.active = false; tap = null; };
+  const onClick = (e) => { if (performance.now() - tappedAt > 800) toss(e); };
 
-  function onClick(e) {
+  /** Toss treats where the floor was clicked or tapped: not on a link or button, not on the words. */
+  function toss(e) {
     if (!o.feed) return;
     if (e.composedPath().some((n) => n instanceof Element && n.matches(o.ignore))) return;
     if (window.getSelection()?.toString()) return;
@@ -728,7 +749,7 @@ export function mount(target, options = {}) {
       removeEventListener("pointermove", onMove);
       removeEventListener("pointerdown", onDown);
       removeEventListener("pointerup", onUp);
-      removeEventListener("pointercancel", onUp);
+      removeEventListener("pointercancel", onCancel);
       removeEventListener("click", onClick);
       removeEventListener("blur", calm);
       removeEventListener("scroll", onScroll, { capture: true });
@@ -758,7 +779,7 @@ export function mount(target, options = {}) {
   addEventListener("pointermove", onMove, { passive: true });
   addEventListener("pointerdown", onDown, { passive: true });
   addEventListener("pointerup", onUp, { passive: true });
-  addEventListener("pointercancel", onUp, { passive: true });
+  addEventListener("pointercancel", onCancel, { passive: true });
   addEventListener("click", onClick);
   addEventListener("blur", calm);
   // Capture: scroll doesn't bubble, and inner scrolling panes move copy too.
