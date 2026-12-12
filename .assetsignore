@@ -1,0 +1,13 @@
+.git/
+.idea/
+.wrangler/
+.gitignore
+.assetsignore
+.DS_Store
+wrangler.jsonc
+README.md
+README.en.md
+LICENSE
+demo.webp
+test/
+docs/

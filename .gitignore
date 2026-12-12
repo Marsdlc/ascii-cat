@@ -4,3 +4,6 @@
 
 # Editor settings.
 .idea/
+
+# Wrangler local state.
+.wrangler/
